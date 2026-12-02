@@ -1,0 +1,15 @@
+{
+  "name": "E46 OBD",
+  "short_name": "E46 OBD",
+  "description": "Live data, fault codes and health checks for a 2003 BMW E46 over a Bluetooth OBD adapter.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a0b0d",
+  "theme_color": "#0a0b0d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

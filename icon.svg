@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0a0b0d"/>
+  <rect x="8" y="8" width="496" height="496" rx="106" fill="none" stroke="#1d2129" stroke-width="4"/>
+  <circle cx="256" cy="270" r="168" fill="none" stroke="#1e2530" stroke-width="40" stroke-dasharray="704 352" stroke-linecap="round" transform="rotate(150 256 270)"/>
+  <circle cx="256" cy="270" r="168" fill="none" stroke="#4ea8ff" stroke-width="40" stroke-dasharray="440 616" stroke-linecap="round" transform="rotate(150 256 270)"/>
+  <path d="M256 270l92-92" stroke="#f2f4f7" stroke-width="30" stroke-linecap="round"/>
+  <circle cx="256" cy="270" r="30" fill="#f2f4f7"/>
+  <text x="256" y="430" text-anchor="middle" font-family="-apple-system, Segoe UI, Roboto, sans-serif" font-size="72" font-weight="800" fill="#f2f4f7" letter-spacing="2">E46</text>
+</svg>
