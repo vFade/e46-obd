@@ -31,10 +31,12 @@ export function encodeDtc(code) {
 }
 
 export class CarSim {
-  constructor({ scenario = 'healthy', ambient = 6 } = {}) {
+  constructor({ scenario = 'healthy', ambient = 6, thermostat } = {}) {
     this.scenario = SCENARIOS[scenario] ? scenario : 'healthy';
     this.s = SCENARIOS[this.scenario];
     this.ambient = ambient;
+    // ok | stuck | weak (opens early and never fully closes). Tests can override the scenario.
+    this.thermostat = thermostat || this.s.thermostat;
     this.t = 0;
     this.profileStart = 0;
     this.mode = 'drive'; // drive | idle | rev2500 | off | load
@@ -63,7 +65,7 @@ export class CarSim {
   }
 
   warmUp() {
-    if (this.coolant < 85) this.coolant = this.s.thermostat === 'stuck' ? 78 : 92;
+    if (this.coolant < 85) this.coolant = this.thermostat === 'stuck' ? 78 : 92;
   }
 
   // Simple drive cycle: idle, city stop-go, a long fast stretch, main road, idle.
@@ -93,7 +95,7 @@ export class CarSim {
     const heat = on ? 0.011 * (this.maf + 2) : 0;
     let airflow = 0.2 + this.speed / 50;
     if (this.coolant > 104) airflow += 0.6; // electric fan
-    const open = this.s.thermostat === 'stuck' ? 0.75 : clamp((this.coolant - 97) / 8, 0.01, 1);
+    const open = this.thermostat === 'stuck' ? 0.75 : this.thermostat === 'weak' ? clamp((this.coolant - 80) / 10, 0.15, 1) : clamp((this.coolant - 97) / 8, 0.01, 1);
     const loss = (this.coolant - this.ambient) * (0.00043 + 0.003 * open * airflow);
     this.coolant += (heat - loss) * dt;
 

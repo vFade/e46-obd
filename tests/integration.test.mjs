@@ -71,8 +71,10 @@ test('poller delivers values for the wanted PIDs', async () => {
   for (const k of [0x0c, 0x0d, 0x05, 'RV']) assert.ok(seen.has(k), `got ${k}`);
 });
 
-function thermoRun(scenario, minutes) {
-  const sim = new CarSim({ scenario });
+function thermoRun(scenario, minutes, { ambient, thermostat, profile, mode } = {}) {
+  const sim = new CarSim({ scenario, ambient, thermostat });
+  if (profile) sim.targetSpeed = profile;
+  if (mode) sim.setMode(mode);
   const samples = [];
   for (let s = 0; s <= minutes * 60; s += 3) {
     sim.advanceTo(s);
@@ -94,4 +96,26 @@ test('thermostat check: stuck-open thermostat is caught', () => {
 test('thermostat check: early in the drive it says warming up', () => {
   const r = analyzeThermostat(thermoRun('healthy', 3));
   assert.equal(r.verdict, 'warming', r.detail);
+});
+
+const mainRoad = (t) => (t < 60 ? 0 : 90);
+
+test('thermostat check: healthy car driven straight onto a main road in frost passes', () => {
+  const r = analyzeThermostat(thermoRun('healthy', 15, { ambient: -2, profile: mainRoad }));
+  assert.equal(r.verdict, 'ok', r.detail);
+});
+
+test('thermostat check: healthy car left idling is told to drive, not failed', () => {
+  const r = analyzeThermostat(thermoRun('healthy', 16, { ambient: -2, mode: 'idle' }));
+  assert.equal(r.verdict, 'warming', r.detail);
+});
+
+test('thermostat check: stuck-open car on a main road is caught', () => {
+  const r = analyzeThermostat(thermoRun('thermostat', 15, { profile: mainRoad }));
+  assert.equal(r.verdict, 'stuck-open', r.detail);
+});
+
+test('thermostat check: weak thermostat that reaches high-80s is flagged, not passed', () => {
+  const r = analyzeThermostat(thermoRun('healthy', 20, { thermostat: 'weak' }));
+  assert.ok(['runs-cool', 'partly-open', 'stuck-open'].includes(r.verdict), `${r.verdict}: ${r.detail}`);
 });

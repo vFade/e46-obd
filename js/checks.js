@@ -6,13 +6,19 @@ const nums = (arr, k) => arr.map((s) => s[k]).filter((v) => typeof v === 'number
 const r0 = (v) => Math.round(v);
 
 export const THERMO = {
-  // Map-controlled thermostats on 2003 petrol E46s run hot by design.
-  petrol: { okTemp: 90, holdMin: 85, stuckMax: 85, cruiseLow: 82, minMinutes: 15, hot: 115, normal: [95, 110] },
-  diesel: { okTemp: 80, holdMin: 75, stuckMax: 75, cruiseLow: 72, minMinutes: 20, hot: 112, normal: [80, 95] },
+  // 2003 petrol E46s have map-controlled thermostats that run hot by design:
+  // about 95–110 °C, and no lower than about 90 °C even when the engine
+  // computer cools the engine for hard driving.
+  petrol: { okTemp: 90, holdMin: 85, stuckMax: 85, cruiseLow: 82, coolMax: 88, driveMinutes: 15, hot: 115, normal: [95, 110] },
+  diesel: { okTemp: 80, holdMin: 75, stuckMax: 75, cruiseLow: 72, coolMax: 78, driveMinutes: 20, hot: 112, normal: [80, 95] },
 };
 
-// Contiguous stretches at speed (>= minSpeed) lasting at least minSec.
-function cruiseWindows(pts, minSpeed = 60, minSec = 120) {
+export const DRIVING_SPEED = 25; // km/h: moving, not idling or creeping in traffic
+export const CRUISE_SPEED = 60; // km/h: steady main-road speed, strong airflow through the radiator
+const GAP = 30000; // ms: a longer gap between readings (dropped connection) doesn't count as time
+
+// Contiguous stretches at or above minSpeed lasting at least minSec.
+function speedWindows(pts, minSpeed, minSec) {
   const out = [];
   let cur = null;
   for (const p of pts) {
@@ -28,11 +34,60 @@ function cruiseWindows(pts, minSpeed = 60, minSec = 120) {
   return out.filter((w) => w.length > 1 && (w.at(-1).t - w[0].t) / 1000 >= minSec);
 }
 
+// Minutes spent at or above minSpeed, counting from index `from`.
+function minutesAt(pts, minSpeed, from = 0) {
+  let ms = 0;
+  for (let i = Math.max(from, 0) + 1; i < pts.length; i++) {
+    const dt = pts[i].t - pts[i - 1].t;
+    const v = pts[i - 1].speed;
+    if (dt <= GAP && typeof v === 'number' && v >= minSpeed) ms += dt;
+  }
+  return ms / 60000;
+}
+
+// The coolest 3-minute stretch at speed where the temperature had stopped
+// climbing. While the thermostat is shut the coolant keeps rising, even at
+// speed, so a level (or falling) stretch well below normal means coolant is
+// already going through the radiator. Stretches that are still warming up
+// don't count, however cold they are.
+function coolestPlateau(windows, secs = 180, maxRise = 2) {
+  let best = null;
+  for (const w of windows) {
+    const pre = [0];
+    for (const p of w) pre.push(pre.at(-1) + p.coolant);
+    let j = 0;
+    for (let i = 0; i < w.length; i++) {
+      while (j < w.length && w[j].t - w[i].t < secs * 1000) j++;
+      if (j >= w.length) break;
+      if (w[j].coolant - w[i].coolant >= maxRise) continue;
+      const level = (pre[j + 1] - pre[i]) / (j + 1 - i);
+      if (!best || level < best.level) best = { level, at: w[i].t };
+    }
+  }
+  return best;
+}
+
+// Fell 5° or more while at speed and ended below `below`.
+function dropAtSpeed(windows, below) {
+  for (const w of windows) {
+    let peak = -Infinity;
+    for (const p of w) {
+      peak = Math.max(peak, p.coolant);
+      if (peak - p.coolant >= 5 && p.coolant < below) return { from: peak, to: p.coolant, at: p.t };
+    }
+  }
+  return null;
+}
+
 // samples: [{t (ms), coolant (°C), speed (km/h)}]
-export function analyzeThermostat(samples, { fuel = 'petrol', codes = [], fmtT = (v) => `${r0(v)} °C`, fmtRange = (a, b) => `${r0(a)}–${r0(b)} °C` } = {}) {
+export function analyzeThermostat(
+  samples,
+  { fuel = 'petrol', codes = [], fmtT = (v) => `${r0(v)} °C`, fmtRange = (a, b) => `${r0(a)}–${r0(b)} °C`, fmtS = (v) => `${r0(v)} km/h` } = {},
+) {
   const T = THERMO[fuel] || THERMO.petrol;
   const pts = samples.filter((s) => typeof s.coolant === 'number');
   const range = fmtRange(T.normal[0], T.normal[1]);
+  const cruise = fmtS(CRUISE_SPEED);
   const hasP0128 = codes.includes('P0128');
   const notes = [];
   if (pts.length < 3) {
@@ -48,10 +103,18 @@ export function analyzeThermostat(samples, { fuel = 'petrol', codes = [], fmtT =
     const p = pts.find((x) => x.coolant >= th);
     return p ? mins(p) : null;
   };
-  const stats = { minutes, start, max, current, to70: timeTo(70), to80: timeTo(80), to90: timeTo(T.okTemp) };
+  const okAt = pts.findIndex((p) => p.coolant >= T.okTemp);
+  // Without speed readings, treat all the time as driving and skip the at-speed rules.
+  const hasSpeed = pts.some((p) => typeof p.speed === 'number');
+  const drive = hasSpeed ? minutesAt(pts, DRIVING_SPEED) : minutes;
+  const warmCruise = okAt >= 0 ? minutesAt(pts, CRUISE_SPEED, okAt) : 0;
+  const plateau = coolestPlateau(speedWindows(pts, CRUISE_SPEED, 180));
+  const drop = dropAtSpeed(speedWindows(pts, CRUISE_SPEED, 120), T.holdMin);
+  const stats = { minutes, drive, start, max, current, to70: timeTo(70), to80: timeTo(80), to90: timeTo(T.okTemp), warmCruise, cruiseLevel: plateau?.level ?? null };
 
-  if (start > 50) notes.push(`The engine was already warm at the start (${fmtT(start)}), so the warm-up part says less. A drop at speed still counts.`);
+  if (start > 50) notes.push(`The engine was already warm at the start (${fmtT(start)}), so the warm-up part says less. How it holds temperature at speed still counts.`);
   if (hasP0128) notes.push('The engine computer has also stored P0128 (coolant below thermostat regulating temperature), which points the same way.');
+  if (!hasSpeed) notes.push('The car isn\'t reporting road speed, so the at-speed part of the test can\'t run. This result is based on the warm-up alone.');
 
   if (max >= T.hot) {
     return {
@@ -60,16 +123,30 @@ export function analyzeThermostat(samples, { fuel = 'petrol', codes = [], fmtT =
       notes, stats,
     };
   }
-
-  // Stretches at speed after the engine has had time to warm.
-  const wins = cruiseWindows(pts).filter((w) => mins(w.at(-1)) >= 8);
-  stats.cruiseWindows = wins.length;
-  if (wins.length) stats.cruiseAvg = avg(wins.flat().map((p) => p.coolant));
-  const coldCruise = wins.find((w) => avg(w.map((p) => p.coolant)) < T.cruiseLow || (w[0].coolant - w.at(-1).coolant >= 4 && w.at(-1).coolant < T.okTemp));
+  if (plateau && plateau.level < T.cruiseLow) {
+    return {
+      verdict: 'stuck-open', level: 'bad', title: 'Thermostat looks stuck open',
+      detail: `At a steady ${cruise} or more, the coolant stopped rising at ${fmtT(plateau.level)} instead of climbing to ${range}. With the thermostat shut it would keep rising, so levelling off this low means coolant is already going through the radiator. That's also why the cabin heat is slow.`,
+      notes, stats,
+    };
+  }
+  if (drop) {
+    return {
+      verdict: 'stuck-open', level: 'bad', title: 'Thermostat looks stuck open',
+      detail: `Coolant fell from ${fmtT(drop.from)} to ${fmtT(drop.to)} while driving at speed. A working thermostat closes and holds the temperature there. A stuck-open one lets the radiator over-cool the engine, which is also why the cabin heat is slow.`,
+      notes, stats,
+    };
+  }
+  if (drive >= T.driveMinutes && max < T.stuckMax) {
+    return {
+      verdict: 'stuck-open', level: 'bad', title: 'Thermostat looks stuck open',
+      detail: `After ${r0(drive)} minutes of driving the engine never got above ${fmtT(max)}. A healthy engine like yours settles around ${range}, so the thermostat is letting coolant through to the radiator too early.`,
+      notes, stats,
+    };
+  }
 
   // Reached a healthy temperature, then sat well below it for 2+ minutes.
   let sagged = null;
-  const okAt = pts.findIndex((p) => p.coolant >= T.okTemp);
   if (okAt >= 0) {
     let runStart = null;
     for (let i = okAt; i < pts.length; i++) {
@@ -82,48 +159,49 @@ export function analyzeThermostat(samples, { fuel = 'petrol', codes = [], fmtT =
       } else runStart = null;
     }
   }
-
-  if (minutes >= T.minMinutes && max < T.stuckMax) {
-    return {
-      verdict: 'stuck-open', level: 'bad', title: 'Thermostat looks stuck open',
-      detail: `After ${r0(minutes)} minutes the engine never got above ${fmtT(max)}. A healthy engine like yours settles around ${range}, so the thermostat is letting coolant through to the radiator too early.`,
-      notes, stats,
-    };
-  }
-  if (coldCruise) {
-    const low = Math.min(...coldCruise.map((p) => p.coolant));
-    return {
-      verdict: 'stuck-open', level: 'bad', title: 'Thermostat looks stuck open',
-      detail: `Coolant fell to ${fmtT(low)} during a steady run at speed. A working thermostat stays closed and holds temperature there. A stuck-open one lets the radiator over-cool the engine, which is also why the cabin heat is slow.`,
-      notes, stats,
-    };
-  }
   if (sagged) {
     return {
-      verdict: 'stuck-open', level: 'warn', title: 'Thermostat may be partly open',
+      verdict: 'partly-open', level: 'warn', title: 'Thermostat may be partly open',
       detail: `It reached ${fmtT(max)} but then sat around ${fmtT(sagged.coolant)} for several minutes. That usually means a thermostat that doesn't close fully.`,
       notes, stats,
     };
   }
-  if (okAt >= 0 && minutes - mins(pts[okAt]) >= 3) {
-    const atSpeed = wins.length ? ' including at speed' : '';
-    if (!wins.length) notes.push('For extra certainty, include a few minutes at a steady main-road or motorway speed. That is where a stuck-open thermostat shows most.');
+  if (plateau && plateau.level < T.coolMax) {
     return {
-      verdict: 'ok', level: 'good', title: 'Thermostat looks healthy',
-      detail: `Reached ${fmtT(max)} and held there${atSpeed}. A stuck-open thermostat can't keep the engine this warm. If the cabin heat is still slow, check the coolant level and bleed the system for trapped air.`,
+      verdict: 'runs-cool', level: 'warn', title: 'Runs cool at speed: thermostat may be weak',
+      detail: `At a steady ${cruise} or more it levelled off around ${fmtT(plateau.level)}. A healthy engine like yours holds ${range} there, so the thermostat may be opening early or not closing fully. If you were driving hard (fast motorway, long uphill, towing), the engine computer runs it cooler on purpose, so repeat at a moderate steady speed to be sure.`,
       notes, stats,
     };
   }
-  if (minutes < T.minMinutes) {
+
+  const held = okAt >= 0 ? minutes - mins(pts[okAt]) : 0;
+  if (okAt >= 0 && held >= 3) {
+    if (warmCruise >= 3 || !hasSpeed) {
+      return {
+        verdict: 'ok', level: 'good', title: 'Thermostat looks healthy',
+        detail: `Reached ${fmtT(max)} and held it${hasSpeed ? `, including ${r0(warmCruise)} minutes at ${cruise} or more` : ''}. A stuck-open thermostat can't keep the engine this warm at speed. If the cabin heat is still slow, check the coolant level and bleed the system for trapped air.`,
+        notes, stats,
+      };
+    }
     return {
-      verdict: 'warming', level: 'info', title: 'Warming up…',
-      detail: `${fmtT(current)} after ${minutes < 1 ? 'under a minute' : r0(minutes) + ' min'}. Keep driving normally, including a few minutes at a steady main-road speed.`,
+      verdict: 'warm-ok', level: 'good', title: 'Warm-up looks normal',
+      detail: `Reached ${fmtT(max)} and held it. To finish the test, drive at least 3 minutes at a steady ${cruise} or more${warmCruise >= 0.5 ? ` (${r0(warmCruise)} so far)` : ''}. That's where a thermostat that doesn't close fully gives itself away.`,
+      notes, stats,
+    };
+  }
+  if (drive < T.driveMinutes) {
+    const idling = minutes >= 2 && drive < 0.5;
+    return {
+      verdict: 'warming', level: 'info', title: idling ? 'Drive off to start the test' : 'Warming up…',
+      detail: idling
+        ? `${fmtT(current)} so far. No need to let it warm up first: idling barely tests the thermostat. A stuck-open one shows when air rushes through the radiator at speed.`
+        : `${fmtT(current)} after ${r0(drive)} min of driving. Keep driving normally, and include at least 5 minutes at a steady ${cruise} or more.`,
       notes, stats,
     };
   }
   return {
     verdict: 'inconclusive', level: 'warn', title: 'Not conclusive yet',
-    detail: `Reached ${fmtT(max)}. Drive a steady stretch at speed for 5 minutes or more to finish the test.`,
+    detail: `Reached ${fmtT(max)}. Drive a steady stretch at ${cruise} or more for 5 minutes to finish the test.`,
     notes, stats,
   };
 }

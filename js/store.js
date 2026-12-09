@@ -4,11 +4,13 @@
 import { defFor, convert, unitLabel } from './obd.js';
 
 const KEY = 'e46obd.settings.v1';
-const usLocale = typeof navigator !== 'undefined' && /^en-US/i.test(navigator.language || '');
+const lang = (typeof navigator !== 'undefined' && navigator.language) || '';
+const usLocale = /^en-US/i.test(lang);
+const mphLocale = /^en-(US|GB)/i.test(lang); // the UK uses °C but mph
 
 export const DEFAULTS = {
   temp: usLocale ? 'F' : 'C',
-  speed: usLocale ? 'mph' : 'kmh',
+  speed: mphLocale ? 'mph' : 'kmh',
   engine: 'petrol6',
   tiles: [0x0f, 0x10, 0x11, 0x04, 0x0e, 0x03],
   wakeLock: true,

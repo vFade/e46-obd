@@ -5,7 +5,7 @@ import { BleTransport, hasWebBluetooth } from './ble.js';
 import { DemoTransport, SCENARIOS } from './demo.js';
 import { Poller } from './poller.js';
 import { describeDtc, searchUrl } from './dtc-db.js';
-import { analyzeThermostat, analyzeTrims, analyzeO2, analyzeCharging, THERMO } from './checks.js';
+import { analyzeThermostat, analyzeTrims, analyzeO2, analyzeCharging, THERMO, CRUISE_SPEED } from './checks.js';
 import { loadSettings, saveSettings, ENGINES, saveSession, listSessions, deleteSession, newId, sessionCsv } from './store.js';
 import { gaugeSvg, updateGauge, sparkline, timeChart, trimBar, esc } from './charts.js';
 
@@ -86,6 +86,8 @@ const unit = (key) => unitLabel(defFor(key), units());
 const fmt = (key, v) => formatValue(defFor(key), v, units());
 const fmtT = (c) => `${Math.round(disp(0x05, c))} ${unit(0x05)}`;
 const fmtRange = (a, b) => `${Math.round(disp(0x05, a))}–${Math.round(disp(0x05, b))} ${unit(0x05)}`;
+// Speed thresholds, rounded up to a friendly number in the user's units (60 km/h -> 40 mph).
+const fmtS = (kmh) => `${Math.ceil(disp(0x0d, kmh) / 5) * 5} ${unit(0x0d)}`;
 const tempWord = (c) => `${Math.round(disp(0x05, c))}${unit(0x05)}`;
 const signed = (v) => (typeof v === 'number' ? `${v > 0 ? '+' : ''}${v.toFixed(1)}` : '—');
 
@@ -854,7 +856,7 @@ function viewChecks() {
   return `<div class="page-head"><h1>Health checks</h1></div>
     <p class="lead">Guided tests that turn raw numbers into a plain answer.</p>
     ${Object.keys(CHECKS).map(card).join('')}
-    <p class="foot">Do the parked checks with the handbrake on, in neutral or park, outdoors. The thermostat check runs while you drive. Start it before you set off and leave the phone in a mount.</p>`;
+    <p class="foot">Do the parked checks with the handbrake on, in neutral or park, outdoors. The thermostat check runs while you drive. Start it as soon as the engine is running, set off straight away and leave the phone in a mount.</p>`;
 }
 
 function viewCheck(id) {
@@ -902,9 +904,10 @@ function viewThermostat() {
   const intro = `<div class="card instructions">
     <h3>How to run it</h3>
     <ol>
-      <li><b>Start from cold</b> if you can: the engine should have sat for 4+ hours.</li>
-      <li>Start the engine, then tap <b>Start</b>.</li>
-      <li>Drive normally for 15–20 minutes. Include a few minutes at a steady main-road or motorway speed: that's where a stuck-open thermostat shows.</li>
+      <li><b>Start from cold</b>: the car should have sat overnight, or for at least 4 hours.</li>
+      <li>Connect, start the engine and tap <b>Start</b>.</li>
+      <li><b>Drive off straight away. Don't wait for it to warm up.</b> The warm-up is part of the test, and idling barely tests the thermostat.</li>
+      <li>Drive normally for 15–20 minutes, including at least 5 minutes at a steady ${esc(fmtS(CRUISE_SPEED))} or more, ideally towards the end. That's where a stuck-open thermostat shows.</li>
       <li>Keep the screen on, with the phone in a mount. Don't use the phone while driving: the result appears on its own.</li>
     </ol>
   </div>`;
@@ -932,7 +935,7 @@ function viewThermostat() {
 
 function thermoResult() {
   const c = state.check;
-  return analyzeThermostat(c.samples, { fuel: engine().fuel, codes: c.codes || [], fmtT, fmtRange });
+  return analyzeThermostat(c.samples, { fuel: engine().fuel, codes: c.codes || [], fmtT, fmtRange, fmtS });
 }
 
 function updateCheckPanel() {
