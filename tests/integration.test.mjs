@@ -99,6 +99,35 @@ test('thermostat check: early in the drive it says warming up', () => {
 });
 
 const mainRoad = (t) => (t < 60 ? 0 : 90);
+const without = (samples, from, to) => samples.filter((s) => s.t <= from * 60000 || s.t >= to * 60000);
+
+test('thermostat check: engine cooling down while the app was in the background is not "stuck open"', () => {
+  // Warm at speed, app hidden 12-50 min, parked with the engine off 14-48 min.
+  const sim = new CarSim({ scenario: 'healthy', ambient: 4 });
+  sim.targetSpeed = mainRoad;
+  const all = [];
+  for (let s = 0; s <= 60 * 60; s += 3) {
+    if (s === 14 * 60) sim.setMode('off');
+    if (s === 48 * 60) sim.setMode('drive');
+    sim.advanceTo(s);
+    all.push({ t: s * 1000, coolant: sim.coolant, speed: sim.speed });
+  }
+  for (const minute of [51, 53, 60]) {
+    const r = analyzeThermostat(without(all, 12, 50).filter((s) => s.t <= minute * 60000));
+    assert.equal(r.level, 'good', `at ${minute} min: ${r.verdict}: ${r.detail}`);
+    assert.ok(r.notes.some((n) => /No readings for about 38 min/.test(n)), r.notes.join(' '));
+  }
+});
+
+test('thermostat check: stuck-open car is still caught after a spell in the background', () => {
+  const r = analyzeThermostat(without(thermoRun('thermostat', 20, { profile: mainRoad }), 4, 14));
+  assert.equal(r.verdict, 'stuck-open', r.detail);
+});
+
+test('thermostat check: time in the background does not count as driving', () => {
+  const r = analyzeThermostat(without(thermoRun('thermostat', 20, { profile: mainRoad }), 3, 19.8));
+  assert.equal(r.verdict, 'warming', r.detail);
+});
 
 test('thermostat check: healthy car driven straight onto a main road in frost passes', () => {
   const r = analyzeThermostat(thermoRun('healthy', 15, { ambient: -2, profile: mainRoad }));

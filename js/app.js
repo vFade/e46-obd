@@ -908,7 +908,8 @@ function viewThermostat() {
       <li>Connect, start the engine and tap <b>Start</b>.</li>
       <li><b>Drive off straight away. Don't wait for it to warm up.</b> The warm-up is part of the test, and idling barely tests the thermostat.</li>
       <li>Drive normally for 15–20 minutes, including at least 5 minutes at a steady ${esc(fmtS(CRUISE_SPEED))} or more, ideally towards the end. That's where a stuck-open thermostat shows.</li>
-      <li>Keep the screen on, with the phone in a mount. Don't use the phone while driving: the result appears on its own.</li>
+      <li><b>Keep this app on screen</b>, with the phone in a mount. iPhones pause web pages in the background, so switching to another app stops the readings.</li>
+      <li>Need directions? Start them in your maps app first, then come back here and follow the voice. Don't use the phone while driving: the result appears on its own.</li>
     </ol>
   </div>`;
   const result = c ? verdictCard(c.result || thermoResult()) : '';

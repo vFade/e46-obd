@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'e46obd-v2';
+const VERSION = 'e46obd-v3';
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/obd.js', 'js/elm327.js', 'js/ble.js', 'js/demo.js', 'js/poller.js',

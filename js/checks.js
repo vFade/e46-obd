@@ -15,13 +15,18 @@ export const THERMO = {
 
 export const DRIVING_SPEED = 25; // km/h: moving, not idling or creeping in traffic
 export const CRUISE_SPEED = 60; // km/h: steady main-road speed, strong airflow through the radiator
-const GAP = 30000; // ms: a longer gap between readings (dropped connection) doesn't count as time
+const GAP = 30000; // ms: a longer gap between readings (app in the background, dropped connection) doesn't count as time
 
-// Contiguous stretches at or above minSpeed lasting at least minSec.
+// Contiguous stretches at or above minSpeed lasting at least minSec. A gap in
+// the readings ends a stretch: the car may have been parked in between.
 function speedWindows(pts, minSpeed, minSec) {
   const out = [];
   let cur = null;
   for (const p of pts) {
+    if (cur && p.t - cur.at(-1).t > GAP) {
+      out.push(cur);
+      cur = null;
+    }
     if (typeof p.speed === 'number' && p.speed >= minSpeed) {
       if (!cur) cur = [];
       cur.push(p);
@@ -34,13 +39,14 @@ function speedWindows(pts, minSpeed, minSec) {
   return out.filter((w) => w.length > 1 && (w.at(-1).t - w[0].t) / 1000 >= minSec);
 }
 
-// Minutes spent at or above minSpeed, counting from index `from`.
+// Minutes with readings at or above minSpeed (null = any speed), counting from
+// index `from`. Gaps are left out.
 function minutesAt(pts, minSpeed, from = 0) {
   let ms = 0;
   for (let i = Math.max(from, 0) + 1; i < pts.length; i++) {
     const dt = pts[i].t - pts[i - 1].t;
     const v = pts[i - 1].speed;
-    if (dt <= GAP && typeof v === 'number' && v >= minSpeed) ms += dt;
+    if (dt <= GAP && (minSpeed === null || (typeof v === 'number' && v >= minSpeed))) ms += dt;
   }
   return ms / 60000;
 }
@@ -106,7 +112,8 @@ export function analyzeThermostat(
   const okAt = pts.findIndex((p) => p.coolant >= T.okTemp);
   // Without speed readings, treat all the time as driving and skip the at-speed rules.
   const hasSpeed = pts.some((p) => typeof p.speed === 'number');
-  const drive = hasSpeed ? minutesAt(pts, DRIVING_SPEED) : minutes;
+  const drive = hasSpeed ? minutesAt(pts, DRIVING_SPEED) : minutesAt(pts, null);
+  const missed = minutes - minutesAt(pts, null);
   const warmCruise = okAt >= 0 ? minutesAt(pts, CRUISE_SPEED, okAt) : 0;
   const plateau = coolestPlateau(speedWindows(pts, CRUISE_SPEED, 180));
   const drop = dropAtSpeed(speedWindows(pts, CRUISE_SPEED, 120), T.holdMin);
@@ -115,6 +122,8 @@ export function analyzeThermostat(
   if (start > 50) notes.push(`The engine was already warm at the start (${fmtT(start)}), so the warm-up part says less. How it holds temperature at speed still counts.`);
   if (hasP0128) notes.push('The engine computer has also stored P0128 (coolant below thermostat regulating temperature), which points the same way.');
   if (!hasSpeed) notes.push('The car isn\'t reporting road speed, so the at-speed part of the test can\'t run. This result is based on the warm-up alone.');
+
+  if (missed >= 0.5) notes.push(`No readings for about ${Math.max(1, r0(missed))} min, because the app was in the background or disconnected. That time doesn't count.`);
 
   if (max >= T.hot) {
     return {
@@ -145,13 +154,15 @@ export function analyzeThermostat(
     };
   }
 
-  // Reached a healthy temperature, then sat well below it for 2+ minutes.
+  // Reached a healthy temperature, then sat well below it for 2+ minutes without
+  // climbing. Warming up again after a stop doesn't count.
   let sagged = null;
   if (okAt >= 0) {
     let runStart = null;
     for (let i = okAt; i < pts.length; i++) {
+      if (i > okAt && pts[i].t - pts[i - 1].t > GAP) runStart = null;
       if (pts[i].coolant < T.holdMin - 3) {
-        runStart = runStart ?? pts[i];
+        if (!runStart || pts[i].coolant - runStart.coolant >= 2) runStart = pts[i];
         if ((pts[i].t - runStart.t) / 1000 >= 120) {
           sagged = pts[i];
           break;
@@ -174,7 +185,7 @@ export function analyzeThermostat(
     };
   }
 
-  const held = okAt >= 0 ? minutes - mins(pts[okAt]) : 0;
+  const held = okAt >= 0 ? minutesAt(pts, null, okAt) : 0;
   if (okAt >= 0 && held >= 3) {
     if (warmCruise >= 3 || !hasSpeed) {
       return {
